@@ -129,6 +129,13 @@ class ResourceWidget:
         r.resizable(False, False)
         r.bind("<ButtonPress-1>", self._drag_start)
         r.bind("<B1-Motion>",     self._drag_motion)
+        # Re-assert topmost on click — overrideredirect windows lose it on Windows
+        r.bind("<ButtonRelease-1>", lambda e: self._bring_to_top())
+        r.bind("<FocusOut>",        lambda e: self._bring_to_top())
+
+    def _bring_to_top(self):
+        self.root.wm_attributes("-topmost", True)
+        self.root.lift()
 
     def _build_canvas(self):
         self.canvas = tk.Canvas(
@@ -200,6 +207,10 @@ class ResourceWidget:
             sh = self.root.winfo_screenheight()
             if sh != self._last_screen_h:
                 self._position_window()
+
+            # Re-assert always-on-top (overrideredirect windows can lose it on Windows)
+            self.root.wm_attributes("-topmost", True)
+            self.root.lift()
 
             self.canvas.delete("dynamic")
 
