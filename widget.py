@@ -187,16 +187,23 @@ class ResourceWidget:
         self.canvas.pack()
 
     def _target_position(self):
-        """Bottom-left exact corner, overlapping taskbar by using full screen bounds."""
+        """Bottom-left, vertically centered within the bottom taskbar band."""
+        _, _, _, wa_bottom = _get_work_area()
         sh = self.root.winfo_screenheight()
+        taskbar_h = max(0, sh - wa_bottom)
         x = SCREEN_MARGIN
-        y = sh - WIDGET_HEIGHT
-        return x, y, sh
+        if taskbar_h > 0:
+            y_raw = wa_bottom + (taskbar_h - WIDGET_HEIGHT) // 2
+        else:
+            y_raw = sh - WIDGET_HEIGHT
+        y = max(0, min(y_raw, sh - WIDGET_HEIGHT))
+        return x, y, sh, wa_bottom
 
     def _position_window(self):
-        x, y, screen_h = self._target_position()
+        x, y, screen_h, wa_bottom = self._target_position()
         self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}+{x}+{y}")
         self._last_screen_h = screen_h
+        self._last_wa_bottom = wa_bottom
 
     # ── Drawing primitives ───────────────────────────────────────────────────
 
@@ -241,10 +248,11 @@ class ResourceWidget:
     def _update(self):
         try:
             screen_h = self.root.winfo_screenheight()
-            if screen_h != self._last_screen_h:
+            _, _, _, wa_bottom = _get_work_area()
+            if screen_h != self._last_screen_h or wa_bottom != self._last_wa_bottom:
                 self._position_window()
             else:
-                x, y, _ = self._target_position()
+                x, y, _, _ = self._target_position()
                 self.root.geometry(f"+{x}+{y}")
 
             # Keep topmost Z-order stable against taskbar focus changes
