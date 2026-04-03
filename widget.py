@@ -72,9 +72,7 @@ except Exception:
 # ── Layout ───────────────────────────────────────────────────────────────────
 WIDGET_HEIGHT   = 36
 TRANSPARENT_KEY = "#010101"
-SCREEN_MARGIN   = 10
-TASKBAR_OVERLAP = 12   # keep partial overlap while remaining visible
-MIN_VISIBLE_PX  = 10   # guaranteed visible portion above taskbar
+SCREEN_MARGIN   = 0    # exact corner placement
 
 PAD_X  = 10   # outer left/right padding
 PAD_Y  = 7    # outer top/bottom (centers content in row)
@@ -189,17 +187,16 @@ class ResourceWidget:
         self.canvas.pack()
 
     def _target_position(self):
-        """Bottom-left anchor with controlled overlap into the taskbar."""
-        wa_left, _, _, wa_bottom = _get_work_area()
-        overlap = min(TASKBAR_OVERLAP, max(0, WIDGET_HEIGHT - MIN_VISIBLE_PX))
-        x = wa_left + SCREEN_MARGIN
-        y = wa_bottom - WIDGET_HEIGHT + overlap
-        return x, y, wa_bottom
+        """Bottom-left exact corner, overlapping taskbar by using full screen bounds."""
+        sh = self.root.winfo_screenheight()
+        x = SCREEN_MARGIN
+        y = sh - WIDGET_HEIGHT
+        return x, y, sh
 
     def _position_window(self):
-        x, y, wa_bottom = self._target_position()
+        x, y, screen_h = self._target_position()
         self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}+{x}+{y}")
-        self._last_work_bottom = wa_bottom
+        self._last_screen_h = screen_h
 
     # ── Drawing primitives ───────────────────────────────────────────────────
 
@@ -243,8 +240,8 @@ class ResourceWidget:
 
     def _update(self):
         try:
-            _, _, _, wa_bottom = _get_work_area()
-            if wa_bottom != self._last_work_bottom:
+            screen_h = self.root.winfo_screenheight()
+            if screen_h != self._last_screen_h:
                 self._position_window()
             else:
                 x, y, _ = self._target_position()
