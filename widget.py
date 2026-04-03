@@ -187,12 +187,12 @@ class ResourceWidget:
         self.canvas.pack()
 
     def _position_window(self):
-        # Use work area so widget sits above the taskbar, not behind it
-        wa_left, _, wa_right, wa_bottom = _get_work_area()
-        x = wa_left + SCREEN_MARGIN
-        y = wa_bottom - WIDGET_HEIGHT - SCREEN_MARGIN
+        # Use full screen height so widget overlaps the taskbar
+        sh = self.root.winfo_screenheight()
+        x  = SCREEN_MARGIN
+        y  = sh - WIDGET_HEIGHT - SCREEN_MARGIN
         self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}+{x}+{y}")
-        self._last_work_bottom = wa_bottom
+        self._last_work_bottom = sh
 
     # ── Drawing primitives ───────────────────────────────────────────────────
 
@@ -236,14 +236,12 @@ class ResourceWidget:
 
     def _update(self):
         try:
-            # Re-anchor to corner if work area changed (taskbar resize, resolution change)
-            _, _, _, wa_bottom = _get_work_area()
-            if wa_bottom != self._last_work_bottom:
+            sh = self.root.winfo_screenheight()
+            if sh != self._last_work_bottom:
                 self._position_window()
             else:
-                # Re-enforce position every tick so it can't drift
                 x = SCREEN_MARGIN
-                y = wa_bottom - WIDGET_HEIGHT - SCREEN_MARGIN
+                y = sh - WIDGET_HEIGHT - SCREEN_MARGIN
                 self.root.geometry(f"+{x}+{y}")
 
             self.canvas.delete("dynamic")
