@@ -23,21 +23,41 @@ sys.excepthook = lambda *args: logging.error("Unhandled exception", exc_info=arg
 # ── Win32 helpers ─────────────────────────────────────────────────────────────
 _user32 = ctypes.windll.user32
 
-HWND_TOPMOST    = -1
-SWP_NOMOVE      = 0x0002
-SWP_NOSIZE      = 0x0001
-SWP_NOACTIVATE  = 0x0010
-GWL_EXSTYLE     = -20
-WS_EX_NOACTIVATE  = 0x08000000  # never steals focus when clicked
-WS_EX_TOOLWINDOW  = 0x00000080  # hidden from taskbar/alt-tab
-WS_EX_TOPMOST     = 0x00000008
+# SetWindowLongPtrW handles both 32/64-bit; explicit argtypes prevent silent failures
+_user32.GetWindowLongPtrW.restype  = ctypes.c_size_t
+_user32.GetWindowLongPtrW.argtypes = [ctypes.wintypes.HWND, ctypes.c_int]
+_user32.SetWindowLongPtrW.restype  = ctypes.c_size_t
+_user32.SetWindowLongPtrW.argtypes = [ctypes.wintypes.HWND, ctypes.c_int, ctypes.c_size_t]
+_user32.SetWindowPos.restype       = ctypes.wintypes.BOOL
+_user32.SetWindowPos.argtypes      = [ctypes.wintypes.HWND, ctypes.wintypes.HWND,
+                                       ctypes.c_int, ctypes.c_int,
+                                       ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+_user32.SystemParametersInfoW.restype  = ctypes.wintypes.BOOL
+_user32.SystemParametersInfoW.argtypes = [ctypes.c_uint, ctypes.c_uint,
+                                           ctypes.c_void_p, ctypes.c_uint]
+
+HWND_TOPMOST      = ctypes.wintypes.HWND(-1)
+SWP_NOMOVE        = 0x0002
+SWP_NOSIZE        = 0x0001
+SWP_NOACTIVATE    = 0x0010
+GWL_EXSTYLE       = -20
+WS_EX_NOACTIVATE  = 0x08000000
+WS_EX_TOOLWINDOW  = 0x00000080
+SPI_GETWORKAREA   = 0x0030
 
 
-def _apply_win32_styles(hwnd: int):
-    """Set window to topmost + no-activate via Win32 API (more reliable than tkinter)."""
-    ex = _user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-    _user32.SetWindowLongW(hwnd, GWL_EXSTYLE,
-                           ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+def _get_work_area():
+    """Return (left, top, right, bottom) of the desktop work area (excludes taskbar)."""
+    rc = ctypes.wintypes.RECT()
+    _user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rc), 0)
+    return rc.left, rc.top, rc.right, rc.bottom
+
+
+def _apply_win32_styles(hwnd):
+    """Pin window topmost and prevent it from stealing focus when clicked."""
+    ex = _user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+    _user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
+                              ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
     _user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
@@ -140,11 +160,14 @@ class ResourceWidget:
         self._configure_window()
         self._build_canvas()
         self._position_window()
-        # Apply Win32 styles after window is mapped (need a real HWND)
+        # Get the true top-level HWND (winfo_id returns inner child frame)
         self.root.update_idletasks()
-        self._hwnd = self.root.winfo_id()
+        _user32.GetAncestor.restype  = ctypes.wintypes.HWND
+        _user32.GetAncestor.argtypes = [ctypes.wintypes.HWND, ctypes.c_uint]
+        child = ctypes.wintypes.HWND(self.root.winfo_id())
+        self._hwnd = _user32.GetAncestor(child, 2) or child  # GA_ROOT = 2
         _apply_win32_styles(self._hwnd)
-        psutil.cpu_percent(interval=None)   # prime first (always returns 0)
+        psutil.cpu_percent(interval=None)
         self._update()
 
     def _configure_window(self):
@@ -170,11 +193,12 @@ class ResourceWidget:
         self.canvas.pack()
 
     def _position_window(self):
-        sh = self.root.winfo_screenheight()
-        x  = SCREEN_MARGIN
-        y  = sh - WIDGET_HEIGHT - SCREEN_MARGIN
+        # Use work area so widget sits above the taskbar, not behind it
+        wa_left, _, wa_right, wa_bottom = _get_work_area()
+        x = wa_left + SCREEN_MARGIN
+        y = wa_bottom - WIDGET_HEIGHT - SCREEN_MARGIN
         self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}+{x}+{y}")
-        self._last_screen_h = sh
+        self._last_work_bottom = wa_bottom
 
     def _drag_start(self, event):
         self._drag_x = event.x_root - self.root.winfo_x()
@@ -227,9 +251,9 @@ class ResourceWidget:
 
     def _update(self):
         try:
-            # Re-anchor to bottom-left if screen resolution changed
-            sh = self.root.winfo_screenheight()
-            if sh != self._last_screen_h:
+            # Re-anchor if taskbar or screen size changed
+            _, _, _, wa_bottom = _get_work_area()
+            if wa_bottom != self._last_work_bottom:
                 self._position_window()
 
             self.canvas.delete("dynamic")
