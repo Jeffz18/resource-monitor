@@ -156,7 +156,6 @@ def get_python_count():
 class ResourceWidget:
     def __init__(self, root: tk.Tk):
         self.root  = root
-        self._drag_x = self._drag_y = 0
         self._configure_window()
         self._build_canvas()
         self._position_window()
@@ -173,16 +172,11 @@ class ResourceWidget:
     def _configure_window(self):
         r = self.root
         r.overrideredirect(True)
-        r.wm_attributes("-topmost", True)          # initial hint
+        r.wm_attributes("-topmost", True)
         r.wm_attributes("-transparentcolor", TRANSPARENT_KEY)
         r.configure(bg=TRANSPARENT_KEY)
         r.resizable(False, False)
-        r.bind("<ButtonPress-1>", self._drag_start)
-        r.bind("<B1-Motion>",     self._drag_motion)
-
-    def _bring_to_top(self):
-        """Re-assert topmost via Win32 (belt-and-suspenders)."""
-        _apply_win32_styles(self._hwnd)
+        # No drag bindings — widget is locked to corner
 
     def _build_canvas(self):
         self.canvas = tk.Canvas(
@@ -199,15 +193,6 @@ class ResourceWidget:
         y = wa_bottom - WIDGET_HEIGHT - SCREEN_MARGIN
         self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}+{x}+{y}")
         self._last_work_bottom = wa_bottom
-
-    def _drag_start(self, event):
-        self._drag_x = event.x_root - self.root.winfo_x()
-        self._drag_y = event.y_root - self.root.winfo_y()
-
-    def _drag_motion(self, event):
-        self.root.geometry(
-            f"+{event.x_root - self._drag_x}+{event.y_root - self._drag_y}"
-        )
 
     # ── Drawing primitives ───────────────────────────────────────────────────
 
@@ -251,10 +236,15 @@ class ResourceWidget:
 
     def _update(self):
         try:
-            # Re-anchor if taskbar or screen size changed
+            # Re-anchor to corner if work area changed (taskbar resize, resolution change)
             _, _, _, wa_bottom = _get_work_area()
             if wa_bottom != self._last_work_bottom:
                 self._position_window()
+            else:
+                # Re-enforce position every tick so it can't drift
+                x = SCREEN_MARGIN
+                y = wa_bottom - WIDGET_HEIGHT - SCREEN_MARGIN
+                self.root.geometry(f"+{x}+{y}")
 
             self.canvas.delete("dynamic")
 
