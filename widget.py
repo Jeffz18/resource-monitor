@@ -8,6 +8,8 @@ import math
 import sys
 import os
 import logging
+import ctypes
+import ctypes.wintypes
 
 # Log errors to a file alongside the script (pythonw.exe swallows stderr)
 _log_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "widget_error.log")
@@ -17,6 +19,27 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s: %(message)s",
 )
 sys.excepthook = lambda *args: logging.error("Unhandled exception", exc_info=args)
+
+# ── Win32 helpers ─────────────────────────────────────────────────────────────
+_user32 = ctypes.windll.user32
+
+HWND_TOPMOST    = -1
+SWP_NOMOVE      = 0x0002
+SWP_NOSIZE      = 0x0001
+SWP_NOACTIVATE  = 0x0010
+GWL_EXSTYLE     = -20
+WS_EX_NOACTIVATE  = 0x08000000  # never steals focus when clicked
+WS_EX_TOOLWINDOW  = 0x00000080  # hidden from taskbar/alt-tab
+WS_EX_TOPMOST     = 0x00000008
+
+
+def _apply_win32_styles(hwnd: int):
+    """Set window to topmost + no-activate via Win32 API (more reliable than tkinter)."""
+    ex = _user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+    _user32.SetWindowLongW(hwnd, GWL_EXSTYLE,
+                           ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+    _user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
 try:
     import pynvml
@@ -117,25 +140,26 @@ class ResourceWidget:
         self._configure_window()
         self._build_canvas()
         self._position_window()
+        # Apply Win32 styles after window is mapped (need a real HWND)
+        self.root.update_idletasks()
+        self._hwnd = self.root.winfo_id()
+        _apply_win32_styles(self._hwnd)
         psutil.cpu_percent(interval=None)   # prime first (always returns 0)
         self._update()
 
     def _configure_window(self):
         r = self.root
         r.overrideredirect(True)
-        r.wm_attributes("-topmost", True)
+        r.wm_attributes("-topmost", True)          # initial hint
         r.wm_attributes("-transparentcolor", TRANSPARENT_KEY)
         r.configure(bg=TRANSPARENT_KEY)
         r.resizable(False, False)
         r.bind("<ButtonPress-1>", self._drag_start)
         r.bind("<B1-Motion>",     self._drag_motion)
-        # Re-assert topmost on click — overrideredirect windows lose it on Windows
-        r.bind("<ButtonRelease-1>", lambda e: self._bring_to_top())
-        r.bind("<FocusOut>",        lambda e: self._bring_to_top())
 
     def _bring_to_top(self):
-        self.root.wm_attributes("-topmost", True)
-        self.root.lift()
+        """Re-assert topmost via Win32 (belt-and-suspenders)."""
+        _apply_win32_styles(self._hwnd)
 
     def _build_canvas(self):
         self.canvas = tk.Canvas(
@@ -207,10 +231,6 @@ class ResourceWidget:
             sh = self.root.winfo_screenheight()
             if sh != self._last_screen_h:
                 self._position_window()
-
-            # Re-assert always-on-top (overrideredirect windows can lose it on Windows)
-            self.root.wm_attributes("-topmost", True)
-            self.root.lift()
 
             self.canvas.delete("dynamic")
 
