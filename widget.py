@@ -73,6 +73,8 @@ except Exception:
 WIDGET_HEIGHT   = 36
 TRANSPARENT_KEY = "#010101"
 SCREEN_MARGIN   = 10
+TASKBAR_OVERLAP = 12   # keep partial overlap while remaining visible
+MIN_VISIBLE_PX  = 10   # guaranteed visible portion above taskbar
 
 PAD_X  = 10   # outer left/right padding
 PAD_Y  = 7    # outer top/bottom (centers content in row)
@@ -186,13 +188,18 @@ class ResourceWidget:
         )
         self.canvas.pack()
 
+    def _target_position(self):
+        """Bottom-left anchor with controlled overlap into the taskbar."""
+        wa_left, _, _, wa_bottom = _get_work_area()
+        overlap = min(TASKBAR_OVERLAP, max(0, WIDGET_HEIGHT - MIN_VISIBLE_PX))
+        x = wa_left + SCREEN_MARGIN
+        y = wa_bottom - WIDGET_HEIGHT + overlap
+        return x, y, wa_bottom
+
     def _position_window(self):
-        # Use full screen height so widget overlaps the taskbar
-        sh = self.root.winfo_screenheight()
-        x  = SCREEN_MARGIN
-        y  = sh - WIDGET_HEIGHT - SCREEN_MARGIN
+        x, y, wa_bottom = self._target_position()
         self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}+{x}+{y}")
-        self._last_work_bottom = sh
+        self._last_work_bottom = wa_bottom
 
     # ── Drawing primitives ───────────────────────────────────────────────────
 
@@ -236,13 +243,15 @@ class ResourceWidget:
 
     def _update(self):
         try:
-            sh = self.root.winfo_screenheight()
-            if sh != self._last_work_bottom:
+            _, _, _, wa_bottom = _get_work_area()
+            if wa_bottom != self._last_work_bottom:
                 self._position_window()
             else:
-                x = SCREEN_MARGIN
-                y = sh - WIDGET_HEIGHT - SCREEN_MARGIN
+                x, y, _ = self._target_position()
                 self.root.geometry(f"+{x}+{y}")
+
+            # Keep topmost Z-order stable against taskbar focus changes
+            _apply_win32_styles(self._hwnd)
 
             self.canvas.delete("dynamic")
 
