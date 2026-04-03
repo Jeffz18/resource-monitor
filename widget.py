@@ -5,6 +5,18 @@ Single-row horizontal layout with signal-bar indicators.
 import tkinter as tk
 import psutil
 import math
+import sys
+import os
+import logging
+
+# Log errors to a file alongside the script (pythonw.exe swallows stderr)
+_log_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "widget_error.log")
+logging.basicConfig(
+    filename=_log_path,
+    level=logging.ERROR,
+    format="%(asctime)s %(levelname)s: %(message)s",
+)
+sys.excepthook = lambda *args: logging.error("Unhandled exception", exc_info=args)
 
 try:
     import pynvml
@@ -131,6 +143,7 @@ class ResourceWidget:
         x  = SCREEN_MARGIN
         y  = sh - WIDGET_HEIGHT - SCREEN_MARGIN
         self.root.geometry(f"{WIDGET_WIDTH}x{WIDGET_HEIGHT}+{x}+{y}")
+        self._last_screen_h = sh
 
     def _drag_start(self, event):
         self._drag_x = event.x_root - self.root.winfo_x()
@@ -182,40 +195,49 @@ class ResourceWidget:
     # ── Update loop ──────────────────────────────────────────────────────────
 
     def _update(self):
-        self.canvas.delete("dynamic")
+        try:
+            # Re-anchor to bottom-left if screen resolution changed
+            sh = self.root.winfo_screenheight()
+            if sh != self._last_screen_h:
+                self._position_window()
 
-        cpu_pct, cpu_ghz = get_cpu()
-        mem_used, mem_total = get_mem()
-        gpu_info  = get_gpu()
-        py_count  = get_python_count()
+            self.canvas.delete("dynamic")
 
-        # CPU
-        cpu_val = f"{cpu_pct:.0f}% {cpu_ghz:.1f}G"
-        self._draw_section(CPU_X, "CPU", cpu_pct / 100, cpu_val, COLORS["cpu"])
+            cpu_pct, cpu_ghz = get_cpu()
+            mem_used, mem_total = get_mem()
+            gpu_info  = get_gpu()
+            py_count  = get_python_count()
 
-        self._draw_sep(MEM_X - SEP_W // 2)
+            # CPU
+            cpu_val = f"{cpu_pct:.0f}% {cpu_ghz:.1f}G"
+            self._draw_section(CPU_X, "CPU", cpu_pct / 100, cpu_val, COLORS["cpu"])
 
-        # MEM
-        mem_val = f"{mem_used:.1f}/{mem_total:.0f}G"
-        mem_frac = mem_used / mem_total if mem_total else 0
-        self._draw_section(MEM_X, "MEM", mem_frac, mem_val, COLORS["mem"])
+            self._draw_sep(MEM_X - SEP_W // 2)
 
-        self._draw_sep(GPU_X - SEP_W // 2)
+            # MEM
+            mem_val = f"{mem_used:.1f}/{mem_total:.0f}G"
+            mem_frac = mem_used / mem_total if mem_total else 0
+            self._draw_section(MEM_X, "MEM", mem_frac, mem_val, COLORS["mem"])
 
-        # GPU
-        if gpu_info:
-            g_util, g_used, g_total = gpu_info
-            gpu_val  = f"{g_util:.0f}% {g_used:.1f}/{g_total:.0f}G"
-            gpu_frac = g_util / 100
-        else:
-            gpu_val, gpu_frac = "N/A", 0.0
-        self._draw_section(GPU_X, "GPU", gpu_frac, gpu_val, COLORS["gpu"])
+            self._draw_sep(GPU_X - SEP_W // 2)
 
-        self._draw_sep(PY_X - SEP_W // 2)
+            # GPU
+            if gpu_info:
+                g_util, g_used, g_total = gpu_info
+                gpu_val  = f"{g_util:.0f}% {g_used:.1f}/{g_total:.0f}G"
+                gpu_frac = g_util / 100
+            else:
+                gpu_val, gpu_frac = "N/A", 0.0
+            self._draw_section(GPU_X, "GPU", gpu_frac, gpu_val, COLORS["gpu"])
 
-        # PY — just label + count, no bars
-        self._text(PY_X, "PY", COLORS["py"], bold=True)
-        self._text(PY_X + LABEL_W + INNER_GAP, str(py_count))
+            self._draw_sep(PY_X - SEP_W // 2)
+
+            # PY — just label + count, no bars
+            self._text(PY_X, "PY", COLORS["py"], bold=True)
+            self._text(PY_X + LABEL_W + INNER_GAP, str(py_count))
+
+        except Exception:
+            logging.exception("Error in update loop")
 
         self.root.after(1000, self._update)
 
