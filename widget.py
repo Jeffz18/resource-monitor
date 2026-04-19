@@ -69,6 +69,38 @@ try:
 except Exception:
     GPU_AVAILABLE = False
 
+# ── PDH real-time CPU frequency ───────────────────────────────────────────────
+_pdh = ctypes.windll.pdh
+
+class _PDH_FMT_COUNTERVALUE(ctypes.Structure):
+    _fields_ = [("CStatus", ctypes.c_uint32), ("doubleValue", ctypes.c_double)]
+
+PDH_FMT_DOUBLE = 0x00000200
+
+_pdh_query   = ctypes.c_void_p()
+_pdh_counter = ctypes.c_void_p()
+_pdh_ready   = False
+try:
+    _pdh.PdhOpenQueryW(None, 0, ctypes.byref(_pdh_query))
+    _pdh.PdhAddEnglishCounterW(
+        _pdh_query,
+        r"\Processor Information(_Total)\% Processor Performance",
+        0, ctypes.byref(_pdh_counter),
+    )
+    _pdh.PdhCollectQueryData(_pdh_query)  # prime first sample
+    _pdh_ready = True
+except Exception:
+    pass
+
+def _cpu_perf_ratio() -> float:
+    """Current CPU freq as a fraction of base clock (>1.0 when boosting)."""
+    if not _pdh_ready:
+        return 1.0
+    _pdh.PdhCollectQueryData(_pdh_query)
+    val = _PDH_FMT_COUNTERVALUE()
+    _pdh.PdhGetFormattedCounterValue(_pdh_counter, PDH_FMT_DOUBLE, None, ctypes.byref(val))
+    return max(0.0, val.doubleValue) / 100.0
+
 # ── Layout ───────────────────────────────────────────────────────────────────
 WIDGET_HEIGHT   = 36
 TRANSPARENT_KEY = "#010101"
@@ -104,15 +136,38 @@ PY_X  = GPU_X + VALUE_OFFSET + GPU_VAL_W + SEP_W
 
 WIDGET_WIDTH = PY_X + LABEL_W + INNER_GAP + PY_VAL_W + PAD_X
 
-COLORS = {
-    "cpu": "#00e5ff",
-    "mem": "#69ff47",
-    "gpu": "#ff4fce",
-    "py":  "#ffd740",
-    "fg":  "#ffffff",
-    "dim": "#2a2a2a",   # inactive signal bar slot
+COLORS_DARK = {
+    "cpu":           "#00e5ff",
+    "mem":           "#69ff47",
+    "gpu":           "#ff4fce",
+    "py":            "#ffd740",
+    "fg":            "#ffffff",
+    "dim":           "#2a2a2a",   # inactive signal bar slot
+    "sep":           "#333333",
+    "transparent":   "#010101",   # near-black: text anti-aliases against dark
+    "panel_bg":      None,
+    "text_halo":     None,
 }
-FONT      = ("Consolas", 8)
+
+COLORS_LIGHT = {
+    "cpu":           "#004f66",   # dark teal
+    "mem":           "#1a5e00",   # dark green
+    "gpu":           "#800050",   # dark magenta
+    "py":            "#6b4900",   # dark amber
+    "fg":            "#111111",   # near-black
+    "dim":           "#b0b0b0",   # inactive signal bar slot
+    "sep":           "#999999",
+    "transparent":   "#fefefe",   # near-white: text anti-aliases against light
+    "panel_bg":      None,
+    "text_halo":     None,
+}
+
+COLORS = COLORS_LIGHT if "--light" in sys.argv else COLORS_DARK
+
+# Resolve the color-key for this theme
+TRANSPARENT_KEY = COLORS["transparent"]
+
+FONT      = ("Consolas", 8, "bold")
 FONT_BOLD = ("Consolas", 8, "bold")
 
 # ── Metrics ──────────────────────────────────────────────────────────────────
@@ -120,7 +175,8 @@ FONT_BOLD = ("Consolas", 8, "bold")
 def get_cpu():
     util = psutil.cpu_percent(interval=None)
     freq = psutil.cpu_freq()
-    ghz  = (freq.current / 1000.0) if freq else 0.0
+    base_mhz = freq.current if freq else 0.0
+    ghz = base_mhz * _cpu_perf_ratio() / 1000.0
     return util, ghz
 
 
@@ -240,7 +296,7 @@ class ResourceWidget:
         cy = WIDGET_HEIGHT // 2
         self.canvas.create_line(
             sx, cy - 6, sx, cy + 6,
-            fill="#333333", tags="dynamic",
+            fill=COLORS["sep"], tags="dynamic",
         )
 
     # ── Update loop ──────────────────────────────────────────────────────────
